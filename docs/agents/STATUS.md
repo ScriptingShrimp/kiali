@@ -29,5 +29,19 @@ No active stale flags.
 
 None detected across topics.
 
+## Layer Ownership (per refactor decision MD-5)
+
+Every surviving AI-context layer has an owner or an automated freshness check:
+
+| Layer | Owner / check |
+|-------|---------------|
+| Root `AGENTS.md` | CI size gate (`hack/check-agent-docs.sh`); PR review by committers |
+| `docs/agents/*` topics | codebase-scribe refresh cadence + STATUS.md review column |
+| `docs/agents/STATUS.md` | codebase-scribe (auto-updated per run) |
+| `.claude/skills/*` | PR review by committers; descriptions checked by `hack/check-agent-docs.sh` |
+| `STYLE_GUIDE.adoc`, `CONTRIBUTING.md` | Maintainer-owned (pointer targets from AGENTS.md) |
+| `I18N-AGENTS.md` | Maintainer-owned (referenced from AGENTS.md pointer index) |
+| `ARCHITECTURE.md` | Link check in `hack/check-agent-docs.sh` |
+
 ---
 *Updated by codebase-scribe — 2026-05-26. Scan SHA: e762c602fed1704d53eee77d820fcfd130952a70. Focus run: auth-and-security enriched with CredentialManager/token rotation, Istio certificate info, and external service credentials sections. Review: PASS_WITH_ANNOTATIONS (2 minor xref annotations remaining). 1 topic remains drifted (backend-architecture). Run `/codebase-scribe` again to continue.*

@@ -1,0 +1,39 @@
+name: Agent Docs Check
+
+# Keeps AI-agent documentation lean and internally consistent:
+# - AGENTS.md byte-size gate (Codex truncates project docs at 32 KiB)
+# - relative-link checks for AGENTS.md and ARCHITECTURE.md
+# - Agent Skills frontmatter conformance for .claude/skills
+on:
+  pull_request:
+    branches:
+    - master
+    - v*.*
+    paths:
+    - "AGENTS.md"
+    - "ARCHITECTURE.md"
+    - ".claude/skills/**"
+    - "hack/check-agent-docs.sh"
+    - ".github/workflows/agent-docs-check.yml"
+  push:
+    branches:
+    - master
+    paths:
+    - "AGENTS.md"
+    - "ARCHITECTURE.md"
+    - ".claude/skills/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check agent docs size, links, and skills
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Run agent docs checks
+      run: ./hack/check-agent-docs.sh
