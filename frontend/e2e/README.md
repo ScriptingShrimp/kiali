@@ -4,7 +4,8 @@ Living guide for the Cypress → Playwright migration ([#9712](https://github.co
 
 > **Companion files (temporary):** Detailed porting conventions live in [`AGENTS.md`](AGENTS.md);
 > progress tracking and checklists in [`MIGRATION-PLAN.md`](MIGRATION-PLAN.md). Both are deleted
-> before merging to `master`.
+> before merging to `master`. A step-by-step local walkthrough (cluster → local binary → smoke →
+> core-1) lives in [`TESTING-PLAN.md`](TESTING-PLAN.md) — that file is durable and survives cutover.
 
 ## Quick reference
 
