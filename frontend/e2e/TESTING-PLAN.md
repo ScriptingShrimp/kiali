@@ -15,13 +15,16 @@ by step.
 
 ### What runs where
 
-Playwright (not Cypress) lives in `frontend/e2e/`. A test run needs three things running:
+Playwright lives in `frontend/e2e/`. A test run needs three things running:
 
 1. **A cluster** — KinD with Istio and demo apps (bookinfo, sleep, error-rates).
-2. **Kiali** — the local binary (`kiali run`), serving at `http://localhost:20001`.
-   Note: the local binary serves at the web root (default `WebRoot: "/"`, and the CI config
-   does not override it), so the URL has **no** `/kiali` suffix. The `/kiali` path belongs to
-   in-cluster Kiali (MetalLB ingress, `web_root: /kiali`).
+2. **Kiali** — the local binary (`kiali run`). The CI config does not override the default
+   `WebRoot: "/"`, so the two deployments serve at different URLs:
+
+   - local binary: `http://localhost:20001` — web root, **no** path prefix
+   - in-cluster: `http://<metallb-ip>/kiali` — MetalLB ingress with `web_root: /kiali`
+
+   Point `PLAYWRIGHT_BASE_URL` at the local form; the `/kiali` path exists only in-cluster.
 3. **Playwright** — `yarn playwright test` from `frontend/`, pointed at that URL via
    `PLAYWRIGHT_BASE_URL`.
 
@@ -53,6 +56,8 @@ The full quick reference lives in [`README.md`](README.md); the essentials for t
   Jenkins runs keep one zip and one `junit-<suite>.xml` each; `playwright:combine:reports`
   merges them. Consequence for local runs: the `playwright:run:*` scripts produce **no**
   browsable HTML report — only the blob zip, junit XML, and `test-results/<suite>/` artifacts.
+  For local runs prefer the bare `npx playwright test --project=<suite>` form: it keeps the
+  HTML reporter on; the `run:*` scripts exist for CI parity.
 
 **Artifact naming rule** (worth memorizing): whatever `PLAYWRIGHT_BLOB_NAME` is set to (or
 `results` when unset) becomes both the junit name
@@ -75,6 +80,9 @@ frontend/e2e/
 Every test gets suite tags: `test('name', core1, async ({ ... }) => { … })`. A tag with no
 matching project `grep` is invisible to CI operators — that is why tags live in `suite-tags.ts`.
 
+Page objects extend `BasePage` and use only its helpers (`getBySel`, `waitForLoad`) — no
+custom sleep/retry helpers, no hand-rolled click loops; Playwright's auto-wait covers it.
+
 ### The failure loop
 
 Fail → Playwright writes a screenshot (always) plus trace/video under
@@ -89,6 +97,8 @@ blob reporter is off. You inspect with:
 ## Part 2 — Guided walkthrough (local binary, smoke → core-1)
 
 Run the steps in order. Each has the command, the expected result, and what to look at.
+Work suite by suite: run one group by hand, review its HTML report, then continue with the
+next group.
 
 ### Step 0 — Prerequisites
 
@@ -136,36 +146,60 @@ Verify the API answers: `curl -s http://localhost:20001/api | head` (root, no `/
 An ERROR-level `grafana URL is not set in Kiali configuration` appears in the kiali log the
 first time the UI loads; it is harmless. Keep it running in the second terminal.
 
-### Step 3 — Run the smoke suite
+### Step 3 — First contact: watch Playwright in UI mode
 
 ```bash
 cd frontend
 export PLAYWRIGHT_BASE_URL=http://localhost:20001
-yarn playwright:run:smoke
+yarn playwright:ui
 ```
 
-Expected: the `setup` (auth) project runs first, then the `@smoke` tests stream by with the
-`[list]` reporter, ending in `N passed`. The demo-app projects do **not** run here — they are
-dependencies of core-1/core-2, not smoke. Auth strategy on KinD is anonymous (`kiali run`
-forces it), so no login screen; OpenShift-only specs skip themselves.
+A browser window opens beside the test list. Tick a project (e.g. `smoke`) — or single
+specs — and watch Chromium run the tests live, with every action logged.
+
+Use this for the edit→run→see loop:
+
+- Pick specs/projects in the left panel; tick a whole project to watch a full suite run,
+  or single tests to explore. Failing tests show an action log with per-step timing.
+- "Pick locator" mode: click elements in the live browser and get copyable locator code
+  (`getByRole`/`getByTestId` suggestions) — useful when adding `data-test` hooks.
+- Re-runs automatically on save; great for iterating on a single failing spec.
+
+Headless runs (step 4) are what CI uses; UI mode is for seeing and debugging. Do both.
+
+### Step 4 — Run the smoke suite
+
+```bash
+cd frontend
+export PLAYWRIGHT_BASE_URL=http://localhost:20001
+npx playwright test --project=smoke
+```
+
+Default reporters are used: `list` on the console plus a browsable HTML report at
+`playwright/report/index.html` (`yarn playwright:show-report` opens it).
+
+Expected: the `setup` (auth) project runs first, then the `@smoke` tests stream by, ending
+in `N passed`. The demo-app projects do **not** run here — they are dependencies of
+core-1/core-2, not smoke. Auth strategy on KinD is anonymous (`kiali run` forces it), so no
+login screen; OpenShift-only specs skip themselves.
 
 What to look at:
 
-- `frontend/playwright/results/junit-smoke.xml` — machine-readable results (tests, failures,
-  times). The name comes from `PLAYWRIGHT_BLOB_NAME=smoke` set by the script.
-- `run:smoke` also sets the blob reporter, so there is **no** `playwright/report/index.html`
-  to browse. For a browsable HTML report of the smoke suite instead:
+- The HTML report (`playwright/report/`) — every test with its result; open the trace or
+  screenshot of any failure from the browser.
+- `frontend/playwright/results/junit-results.xml` — machine-readable results. The name is
+  `results` because no `PLAYWRIGHT_BLOB_NAME` is set locally (see Part 1).
 
-```bash
-env -u PLAYWRIGHT_BLOB_NAME npx playwright test --project=smoke
-```
+Review the report before moving on — then run the next suite by hand (Step 7) with the same
+loop: run → open report → review failures → continue.
 
-(Unsetting the variable restores the HTML reporter and the `results` artifact names. Do not
-use `yarn playwright:test` as a "browse the results" command — it runs with no project filter
-and schedules every project in the config, including multi-cluster setups, against your
-single cluster.)
+CI-parity variant: `yarn playwright:run:smoke` sets `PLAYWRIGHT_BLOB_NAME=smoke`, matching
+what CI runs — but that swaps in the blob reporter and produces **no** HTML report. Prefer
+the bare `npx playwright test` form locally. (Do not use `yarn playwright:test` as a
+"browse the results" command — it runs with no project filter and schedules every project in
+the config, including multi-cluster setups, against your single cluster.)
 
-### Step 4 — Feel a failure
+### Step 5 — Feel a failure
 
 Deliberately break something. Pick a smoke spec (e.g. one asserting the About modal) and
 change one expected string in the assertion, or better, change a page-object selector and see
@@ -173,7 +207,7 @@ which specs collapse. Run it:
 
 ```bash
 PLAYWRIGHT_BASE_URL=http://localhost:20001 \
-  npx playwright test --project=smoke -g "<the test name>"
+  npx playwright test --project=smoke --grep "<the test name>"
 ```
 
 Locally `retries: 0`, so a break fails on the first attempt. On failure Playwright always
@@ -196,32 +230,20 @@ which needs `--retries` locally. Re-run once to capture one and open it in the H
 
 ```bash
 PLAYWRIGHT_BASE_URL=http://localhost:20001 \
-  npx playwright test --project=smoke -g "<name>" --retries=1 --trace=on
+  npx playwright test --project=smoke --grep "<name>" --retries=1 --trace=on
 yarn playwright:show-report    # → the test → "Trace" → trace viewer
 ```
 
 In the trace viewer you can scrub through actions, see DOM snapshots before each step, and
 read console/network logs.
 
-Revert the deliberate break after the exercise.
-
-### Step 5 — Interactive debugging with UI mode
-
-```bash
-PLAYWRIGHT_BASE_URL=http://localhost:20001 yarn playwright:ui
-```
-
-Use this for the edit→run→see loop:
-
-- Pick specs/projects in the left panel; failing tests show an action log with per-step timing.
-- "Pick locator" mode: click elements in the live browser and get copyable locator code
-  (`getByRole`/`getByTestId` suggestions) — useful when adding `data-test` hooks.
-- Re-runs automatically on save; great for iterating on a single failing spec.
+Revert the deliberate break after the exercise, then re-run the test once and confirm it
+passes — continue with the next suite from green.
 
 ### Step 6 — One-command alternative
 
-The same smoke loop exists as a single command (it does steps 1–3, managing the kiali
-process itself):
+The same smoke loop exists as a single command (it sets up the cluster, starts the Kiali
+process itself, and runs the smoke project):
 
 ```bash
 hack/run-integration-tests.sh --test-suite playwright-local
@@ -240,24 +262,30 @@ Once smoke is green and the workflow is familiar:
 
 ```bash
 export PLAYWRIGHT_BASE_URL=http://localhost:20001
-yarn playwright:run:core1
+npx playwright test --project=core-1
 ```
 
 Notes:
 
-- `core-1` is the biggest core suite (147 tagged tests at the time of writing; it grows as
-  the Cypress migration proceeds). Locally it runs with Playwright's default worker count
-  (CPUs/2) — faster than CI's `workers: 2`.
+- `core-1` is the biggest core suite; the test count drifts, so treat
+  `e2e/utils/suite-tags.ts` and the project `grep`s as the source of truth for membership.
+- Locally it runs with Playwright's default worker count (CPUs/2) — faster than CI's
+  `workers: 2`.
 - Unlike smoke, core-1 **does** trigger the `demo-*` setup projects; if a demo is missing,
   setup tries to repair it (`ensureDemoApp` under a demo lock) before tests run.
-- Failures land in `playwright/test-results/core-1/` and `junit-core-1.xml`. Blob mode is on
-  (no HTML report) — use `env -u PLAYWRIGHT_BLOB_NAME npx playwright test --project=core-1`
-  for a browsable report, or `yarn playwright:combine:reports` after the suite run.
+- Review `playwright/report/index.html` after the run, then move on to the next suite.
+  CI-parity variant: `yarn playwright:run:core1` produces blob artifacts under the `core-1`
+  name (`test-results/core-1/`, `junit-core-1.xml`, no HTML report); `yarn
+  playwright:combine:reports` merges chained blob runs.
 - Fidelity note: CI's core-1 parity (`--test-suite playwright-core-1`) runs against
   **in-cluster** Kiali; the local-binary setup here is for iteration, not a full CI
   reproduction.
 
 ### Step 8 — Cleanup
+
+Nothing else needs cleanup: this suite never deploys Kiali in-cluster, so there is nothing
+to purge (no CRs, no operator). The `bin/` prefix in the pkill pattern below keeps it from
+matching unrelated processes.
 
 ```bash
 # Stop Kiali: Ctrl-C in the kiali terminal, or from anywhere:
@@ -280,10 +308,10 @@ All commands from `frontend/` unless noted. `PLAYWRIGHT_BASE_URL` defaults to
 | Clean-room full run (repo root) | `hack/run-integration-tests.sh --test-suite playwright-local` |
 | Setup cluster only (repo root) | `hack/run-integration-tests.sh --test-suite playwright-local --setup-only true` |
 | Tests only, cluster exists (repo root) | `hack/run-integration-tests.sh --test-suite playwright-local --tests-only true` |
-| Smoke suite | `PLAYWRIGHT_BASE_URL=http://localhost:20001 yarn playwright:run:smoke` |
-| Core-1 suite | `PLAYWRIGHT_BASE_URL=http://localhost:20001 yarn playwright:run:core1` |
-| Single test | `PLAYWRIGHT_BASE_URL=http://localhost:20001 npx playwright test --project=smoke -g "<name>"` |
-| Browsable HTML report (smoke) | `PLAYWRIGHT_BASE_URL=http://localhost:20001 env -u PLAYWRIGHT_BLOB_NAME npx playwright test --project=smoke` |
+| Smoke suite | `PLAYWRIGHT_BASE_URL=http://localhost:20001 npx playwright test --project=smoke` |
+| Core-1 suite | `PLAYWRIGHT_BASE_URL=http://localhost:20001 npx playwright test --project=core-1` |
+| Single test | `PLAYWRIGHT_BASE_URL=http://localhost:20001 npx playwright test --project=smoke --grep "<name>"` |
 | Interactive | `PLAYWRIGHT_BASE_URL=http://localhost:20001 yarn playwright:ui` |
-| View HTML report | `yarn playwright:show-report` (only after a non-blob run; `run:*` scripts write no HTML) |
+| View HTML report | `yarn playwright:show-report` (after any default-reporter run) |
+| CI-parity run (blob artifacts, no HTML report) | `yarn playwright:run:smoke` / `yarn playwright:run:core1` |
 | Clean artifacts | `yarn playwright:delete:reports` |
